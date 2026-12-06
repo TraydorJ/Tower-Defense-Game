@@ -99,9 +99,15 @@ func _run() -> void:
 
 
 func test_match_starts_in_build_phase(game: Node3D) -> void:
+	_check(game.has_method("_set_match_state"), "game must expose explicit match-state transitions")
+	if not game.has_method("_set_match_state"):
+		return
 	_check(int(game.get("match_state")) == 0, "new match must start in BUILD_PHASE")
 
 func test_wave_start_enters_wave_active(game: Node3D) -> void:
+	_check(game.has_method("_set_match_state"), "game must expose explicit match-state transitions")
+	if not game.has_method("_set_match_state"):
+		return
 	game.wave = 0
 	game._set_match_state(0)
 	game._start_wave()
@@ -110,7 +116,9 @@ func test_wave_start_enters_wave_active(game: Node3D) -> void:
 	_check(game.wave_active, "legacy wave_active flag must reflect WAVE_ACTIVE")
 
 func test_clearing_fifth_wave_triggers_victory(game: Node3D) -> void:
-	game._clear_enemies(game) if game.has_method("_clear_enemies") else null
+	_check(game.has_method("_set_match_state") and game.has_method("_finish_match"), "game must expose match-state and match-finish transitions")
+	if not game.has_method("_set_match_state") or not game.has_method("_finish_match"):
+		return
 	game.wave = 4
 	game._set_match_state(0)
 	game._start_wave()
@@ -123,7 +131,10 @@ func test_clearing_fifth_wave_triggers_victory(game: Node3D) -> void:
 	_check(game.game_over, "victory must end active gameplay")
 
 func test_zero_lives_triggers_defeat(game: Node3D) -> void:
-	game._clear_enemies(game)
+	_check(game.has_method("_set_match_state"), "game must expose explicit match-state transitions")
+	if not game.has_method("_set_match_state"):
+		return
+	_clear_enemies(game)
 	game.wave = 1
 	game.lives = 1
 	game._set_match_state(1)
@@ -141,7 +152,10 @@ func test_zero_lives_triggers_defeat(game: Node3D) -> void:
 	_check(game.game_over, "defeat must end active gameplay")
 
 func test_match_end_disables_further_placement_and_wave_start(game: Node3D) -> void:
-	game._clear_enemies(game)
+	_check(game.has_method("_finish_match") and game.has_method("_set_match_state"), "game must expose terminal match transitions")
+	if not game.has_method("_finish_match") or not game.has_method("_set_match_state"):
+		return
+	_clear_enemies(game)
 	game._set_match_state(0)
 	game.wave = 2
 	game._finish_match(true)
