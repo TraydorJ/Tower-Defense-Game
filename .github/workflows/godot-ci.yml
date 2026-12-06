@@ -2,9 +2,9 @@ name: Godot 3D Foundation
 
 on:
   push:
-    branches: [godot-3d-foundation]
+    branches: [godot-3d-foundation, verdant-bastion-overhaul]
   pull_request:
-    branches: [main]
+    branches: [main, verdant-bastion-overhaul]
   workflow_dispatch:
 
 permissions:
