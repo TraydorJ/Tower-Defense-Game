@@ -1,6 +1,7 @@
 extends SceneTree
 
 const GAME_SCENE := preload("res://scenes/main.tscn")
+var failures: int = 0
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -68,30 +69,48 @@ func _run() -> void:
 	test_existing_combat_damage_still_works_after_route_migration(game)
 
 	game.queue_free()
-	print("GAMEPLAY_SMOKE_TEST: PASS")
-	quit(0)
+	if failures > 0:
+		push_error("GAMEPLAY_SMOKE_TEST: %d failure(s)" % failures)
+		quit(1)
+	else:
+		print("GAMEPLAY_SMOKE_TEST: PASS")
+		quit(0)
 
 
 func test_spawned_enemy_uses_computed_route(game: Node3D) -> void:
 	_clear_enemies(game)
 	game._spawn_enemy(0)
 	var enemy: Dictionary = game.enemies.back()
+	_check(enemy.has("path"), "spawned enemy must store its computed route")
+	if not enemy.has("path"):
+		return
 	var path: Array = enemy["path"]
+	var entries: Array = game.get("entry_cells")
+	var exits: Array = game.get("exit_cells")
 	_check(not path.is_empty(), "spawned enemy must receive a computed route")
-	_check(path.front() == game.entry_cells[0], "enemy route must begin at its configured entry")
-	_check(game.exit_cells.has(path.back()), "enemy route must end at a configured exit")
-	_check(int(enemy["route_version"]) == game.route_version, "enemy must record the current route version")
+	if path.is_empty():
+		return
+	_check(path.front() == entries[0], "enemy route must begin at its configured entry")
+	_check(exits.has(path.back()), "enemy route must end at a configured exit")
+	_check(int(enemy["route_version"]) == int(game.get("route_version")), "enemy must record the current route version")
 
 func test_enemy_repaths_after_accepted_placement(game: Node3D) -> void:
 	_clear_enemies(game)
 	game._spawn_enemy(0)
 	var enemy: Dictionary = game.enemies.back()
+	_check(enemy.has("path"), "enemy must store its current path")
+	_check(game.has_method("_place_tower_at_cell"), "game controller must expose validated cell placement")
+	var grid: Object = game.get("grid")
+	_check(grid != null, "game controller must own the battlefield grid")
+	if not enemy.has("path") or not game.has_method("_place_tower_at_cell") or grid == null:
+		return
 	var old_path: Array = enemy["path"].duplicate()
 	var placement_cell: Vector2i = old_path[old_path.size() / 2]
 	var old_version: int = int(enemy["route_version"])
-	_check(game.grid.is_buildable(placement_cell), "an active route cell must be eligible for route-shaping placement")
-	_check(game._place_tower_at_cell(placement_cell), "a placement preserving all entry routes must be accepted")
-	_check(not game.grid.is_walkable(placement_cell), "accepted tower placement must occupy its grid cell")
+	_check(grid.is_buildable(placement_cell), "an active route cell must be eligible for route-shaping placement")
+	var accepted: bool = game.call("_place_tower_at_cell", placement_cell)
+	_check(accepted, "a placement preserving all entry routes must be accepted")
+	_check(not grid.is_walkable(placement_cell), "accepted tower placement must occupy its grid cell")
 	_check(not enemy["path"].has(placement_cell), "enemy must be rerouted around the newly occupied cell")
 	_check(int(enemy["route_version"]) > old_version, "accepted placement must advance the route version")
 
@@ -100,9 +119,18 @@ func test_enemy_is_not_trapped_by_placement_near_its_cell(game: Node3D) -> void:
 	game._spawn_enemy(0)
 	game._update_enemies(0.25)
 	var enemy: Dictionary = game.enemies.back()
+	_check(enemy.has("current_cell") and enemy.has("path"), "active enemy must track its current cell and route")
+	_check(game.has_method("_place_tower_at_cell"), "game controller must expose validated cell placement")
+	if not enemy.has("current_cell") or not enemy.has("path") or not game.has_method("_place_tower_at_cell"):
+		return
 	var current_cell: Vector2i = enemy["current_cell"]
-	var next_cell: Vector2i = enemy["path"][1]
-	_check(game._place_tower_at_cell(next_cell), "blocking the next cell must be accepted when an alternate route exists")
+	var path: Array = enemy["path"]
+	_check(path.size() >= 2, "enemy route must contain a next cell")
+	if path.size() < 2:
+		return
+	var next_cell: Vector2i = path[1]
+	var accepted: bool = game.call("_place_tower_at_cell", next_cell)
+	_check(accepted, "blocking the next cell must be accepted when an alternate route exists")
 	_check(not enemy["path"].is_empty(), "enemy must retain a route after a nearby placement")
 	_check(enemy["path"].front() == current_cell, "repath must begin at the enemy's current cell")
 	_check(enemy["path"].size() < 2 or enemy["path"][1] != next_cell, "enemy must not be directed into the newly occupied next cell")
@@ -131,5 +159,5 @@ func _clear_enemies(game: Node3D) -> void:
 
 func _check(condition: bool, message: String) -> void:
 	if not condition:
+		failures += 1
 		push_error("GAMEPLAY_SMOKE_TEST: " + message)
-		quit(1)
