@@ -11,6 +11,10 @@ func _run() -> void:
 	root.add_child(game)
 	await process_frame
 
+	test_camera_is_elevated_and_current(game)
+	test_build_cells_match_grid_bounds(game)
+	test_path_and_objective_cells_are_not_buildable(game)
+
 	_check(game.gold == 260, "Starting gold should be 260")
 	_check(game.lives == 20, "Starting lives should be 20")
 	_check(game.pads.size() == 12, "Expected 12 build pads")
@@ -76,6 +80,49 @@ func _run() -> void:
 		print("GAMEPLAY_SMOKE_TEST: PASS")
 		quit(0)
 
+
+
+func test_camera_is_elevated_and_current(game: Node3D) -> void:
+	var camera := game.get_viewport().get_camera_3d()
+	_check(camera != null, "battlefield camera must be active")
+	if camera == null:
+		return
+	_check(camera.current, "battlefield camera must be the current viewport camera")
+	_check(camera.projection == Camera3D.PROJECTION_ORTHOGONAL, "battlefield camera must use orthographic projection")
+	_check(camera.global_position.y > 10.0, "battlefield camera must be elevated above the board")
+	_check(absf(camera.global_position.x) > 5.0 and absf(camera.global_position.z) > 5.0, "camera must use an angled isometric viewpoint")
+	_check(camera.rotation_degrees.x < -25.0 and camera.rotation_degrees.x > -70.0, "camera must look down at an elevated angle")
+
+func test_build_cells_match_grid_bounds(game: Node3D) -> void:
+	var grid: Object = game.get("grid")
+	var overlay := game.get("buildable_overlay") as MultiMeshInstance3D
+	_check(grid != null, "game must own a battlefield grid")
+	_check(overlay != null and overlay.multimesh != null, "buildable cells must have a rendered overlay")
+	if grid == null or overlay == null or overlay.multimesh == null:
+		return
+	var board_size: Vector2i = grid.get("board_size")
+	var expected_count := 0
+	for x in range(board_size.x):
+		for y in range(board_size.y):
+			if grid.is_buildable(Vector2i(x, y)):
+				expected_count += 1
+	_check(overlay.multimesh.instance_count == expected_count, "rendered build cells must match model buildability exactly")
+
+func test_path_and_objective_cells_are_not_buildable(game: Node3D) -> void:
+	var grid: Object = game.get("grid")
+	var entries: Array = game.get("entry_cells")
+	var exits: Array = game.get("exit_cells")
+	_check(grid != null, "game must own a battlefield grid")
+	if grid == null:
+		return
+	for cell in entries:
+		_check(not grid.is_buildable(cell), "enemy entry cells must be reserved from tower placement")
+	for cell in exits:
+		_check(not grid.is_buildable(cell), "objective exit cells must be reserved from tower placement")
+	_check(not grid.is_buildable(Vector2i(11, 2)), "authored blocked path cells must not be buildable")
+	var route_finder: Object = game.get("route_finder")
+	var active_route: Array = route_finder.find_path(grid, entries[0], exits)
+	_check(active_route.size() > 1 and grid.is_buildable(active_route[1]), "active traversable route cells remain buildable so the player can shape routes")
 
 func test_spawned_enemy_uses_computed_route(game: Node3D) -> void:
 	_clear_enemies(game)
