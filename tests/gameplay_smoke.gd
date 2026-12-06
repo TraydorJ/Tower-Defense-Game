@@ -56,7 +56,7 @@ func _run() -> void:
 	_check(game.enemies.size() == 1, "Escaped enemy should be removed")
 
 	game.wave = 3
-	game._spawn_enemy(2)
+	game._spawn_enemy(8)
 	_check(game.enemies.back()["kind"] == "runner", "Wave three should include a fast runner")
 	var runner_speed: float = game.enemies.back()["speed"]
 	game._spawn_enemy(11)
