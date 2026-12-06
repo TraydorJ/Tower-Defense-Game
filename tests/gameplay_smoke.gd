@@ -197,7 +197,7 @@ func test_enemy_is_not_trapped_by_placement_near_its_cell(game: Node3D) -> void:
 
 func test_existing_combat_damage_still_works_after_route_migration(game: Node3D) -> void:
 	_clear_enemies(game)
-	game._place_tower(0)
+	game._place_tower_at_cell(Vector2i(3, 5))
 	game._spawn_enemy(0)
 	var enemy: Dictionary = game.enemies.back()
 	var health_before: float = float(enemy["health"])
