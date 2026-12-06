@@ -263,8 +263,12 @@ func test_hud_input_does_not_place_tower(game: Node3D) -> void:
 	_clear_towers(game)
 	game.gold = 1000
 	game._select_tower_type("Archer")
-	var regions: Array = game.get("hud_hit_regions")
-	_check(not regions.is_empty(), "HUD panels must be registered as pointer hit regions")
+	var regions_value: Variant = game.get("hud_hit_regions")
+	_check(regions_value is Array, "HUD panels must be registered as pointer hit regions")
+	if not regions_value is Array:
+		return
+	var regions: Array = regions_value
+	_check(not regions.is_empty(), "HUD panels must include at least one pointer hit region")
 	if regions.is_empty():
 		return
 	var region: Control = regions[0]
