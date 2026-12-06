@@ -33,6 +33,11 @@ var entry_cells: Array[Vector2i] = []
 var exit_cells: Array[Vector2i] = []
 var route_version := 0
 var path_lengths: Array[float] = []
+var buildable_overlay: MultiMeshInstance3D
+var blocked_overlay: MultiMeshInstance3D
+var route_visuals: Array[MeshInstance3D] = []
+var entry_markers: Array[MeshInstance3D] = []
+var exit_markers: Array[MeshInstance3D] = []
 var total_path_length := 0.0
 var wave_active := false
 var spawn_remaining := 0
@@ -50,15 +55,19 @@ var selection_ring: MeshInstance3D
 var wave_spawned := 0
 
 func _ready() -> void:
-	_configure_battlefield()
-	_build_world()
-	_build_path()
+	_build_battlefield()
 	_build_pads()
 	_build_camera()
 	_build_selection_ring()
 	_build_ui()
 	_update_hud()
 	_show_message("Choose a tower, then tap an empty build pad.")
+
+func _build_battlefield() -> void:
+	_configure_battlefield()
+	_build_world()
+	_build_path()
+	_build_grid_visuals()
 
 func _process(delta: float) -> void:
 	if game_over:
@@ -70,6 +79,12 @@ func _process(delta: float) -> void:
 	_update_hud()
 
 func _build_world() -> void:
+	var key_light := DirectionalLight3D.new()
+	key_light.rotation_degrees = Vector3(-52.0, -32.0, 0.0)
+	key_light.light_energy = 1.35
+	key_light.shadow_enabled = true
+	add_child(key_light)
+
 	var ground := MeshInstance3D.new()
 	var ground_mesh := BoxMesh.new()
 	ground_mesh.size = Vector3(24.0, 0.45, 16.0)
@@ -118,14 +133,19 @@ func _configure_battlefield() -> void:
 func _build_path() -> void:
 	path_lengths.clear()
 	total_path_length = 0.0
-	for entry_index in range(entry_cells.size()):
-		var path: Array[Vector2i] = route_finder.find_path(grid, entry_cells[entry_index], exit_cells)
-		if path.is_empty():
-			continue
-		if entry_index == 0:
-			total_path_length = _route_length(path)
-			for i in range(path.size() - 1):
-				path_lengths.append(1.0)
+	var first_path: Array[Vector2i] = route_finder.find_path(grid, entry_cells[0], exit_cells)
+	total_path_length = _route_length(first_path)
+	for i in range(first_path.size() - 1):
+		path_lengths.append(1.0)
+	_refresh_route_visuals()
+
+func _refresh_route_visuals() -> void:
+	for visual in route_visuals:
+		if is_instance_valid(visual):
+			visual.queue_free()
+	route_visuals.clear()
+	for entry in entry_cells:
+		var path: Array[Vector2i] = route_finder.find_path(grid, entry, exit_cells)
 		for cell in path:
 			var tile := MeshInstance3D.new()
 			var tile_mesh := BoxMesh.new()
@@ -134,6 +154,74 @@ func _build_path() -> void:
 			tile.position = grid.cell_to_world(cell) + Vector3.UP * 0.12
 			tile.material_override = _material(Color("#c6a878"))
 			add_child(tile)
+			route_visuals.append(tile)
+
+func _build_grid_visuals() -> void:
+	_refresh_grid_visuals()
+	for marker in entry_markers:
+		if is_instance_valid(marker):
+			marker.queue_free()
+	for marker in exit_markers:
+		if is_instance_valid(marker):
+			marker.queue_free()
+	entry_markers.clear()
+	exit_markers.clear()
+
+	for cell in entry_cells:
+		var marker := MeshInstance3D.new()
+		var marker_mesh := CylinderMesh.new()
+		marker_mesh.top_radius = 0.38
+		marker_mesh.bottom_radius = 0.46
+		marker_mesh.height = 0.12
+		marker.mesh = marker_mesh
+		marker.position = grid.cell_to_world(cell) + Vector3.UP * 0.18
+		marker.material_override = _material(Color("#58c7e8"))
+		add_child(marker)
+		entry_markers.append(marker)
+
+	for cell in exit_cells:
+		var marker := MeshInstance3D.new()
+		var marker_mesh := TorusMesh.new()
+		marker_mesh.inner_radius = 0.30
+		marker_mesh.outer_radius = 0.42
+		marker.mesh = marker_mesh
+		marker.position = grid.cell_to_world(cell) + Vector3.UP * 0.20
+		marker.material_override = _material(Color("#f0c76a"))
+		add_child(marker)
+		exit_markers.append(marker)
+
+func _refresh_grid_visuals() -> void:
+	if is_instance_valid(buildable_overlay):
+		buildable_overlay.queue_free()
+	if is_instance_valid(blocked_overlay):
+		blocked_overlay.queue_free()
+	var buildable_cells: Array[Vector2i] = []
+	var blocked_cells: Array[Vector2i] = []
+	for x in range(grid.board_size.x):
+		for y in range(grid.board_size.y):
+			var cell := Vector2i(x, y)
+			if grid.is_buildable(cell):
+				buildable_cells.append(cell)
+			elif not grid.is_walkable(cell):
+				blocked_cells.append(cell)
+	buildable_overlay = _make_cell_overlay(buildable_cells, Vector3(0.94, 0.035, 0.94), Color("#668b5c"), 0.025)
+	blocked_overlay = _make_cell_overlay(blocked_cells, Vector3(0.92, 0.10, 0.92), Color("#46534d"), 0.07)
+
+func _make_cell_overlay(cells: Array[Vector2i], mesh_size: Vector3, tint: Color, height: float) -> MultiMeshInstance3D:
+	var cell_mesh := BoxMesh.new()
+	cell_mesh.size = mesh_size
+	var instances := MultiMesh.new()
+	instances.transform_format = MultiMesh.TRANSFORM_3D
+	instances.mesh = cell_mesh
+	instances.instance_count = cells.size()
+	for i in range(cells.size()):
+		var position := grid.cell_to_world(cells[i]) + Vector3.UP * height
+		instances.set_instance_transform(i, Transform3D(Basis.IDENTITY, position))
+	var overlay := MultiMeshInstance3D.new()
+	overlay.multimesh = instances
+	overlay.material_override = _material(tint)
+	add_child(overlay)
+	return overlay
 
 func _build_pads() -> void:
 	for i in range(PAD_POSITIONS.size()):
@@ -189,11 +277,9 @@ func _refresh_selection_ring() -> void:
 func _build_camera() -> void:
 	var camera := Camera3D.new()
 	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
-	camera.size = 19.0
-	camera.position = Vector3(0.0, 27.0, 0.0)
-	camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
 	camera.current = true
 	add_child(camera)
+	_update_camera_framing()
 
 	var environment := WorldEnvironment.new()
 	var env := Environment.new()
@@ -203,6 +289,15 @@ func _build_camera() -> void:
 	env.ambient_light_energy = 0.8
 	environment.environment = env
 	add_child(environment)
+
+func _update_camera_framing() -> void:
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 24.0
+	camera.position = Vector3(20.0, 26.0, 20.0)
+	camera.look_at(Vector3.ZERO, Vector3.UP)
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
@@ -680,6 +775,8 @@ func _refresh_enemy_routes() -> bool:
 	for enemy in enemies:
 		if not _repath_enemy(enemy):
 			return false
+	_refresh_route_visuals()
+	_refresh_grid_visuals()
 	return true
 
 func _repath_enemy(enemy: Dictionary) -> bool:
