@@ -2,21 +2,11 @@ extends Node3D
 
 const STARTING_GOLD := 260
 const STARTING_LIVES := 20
-const PAD_PICK_RADIUS := 1.05
 const TOWER_DATA := {
 	"Archer": {"cost": 80, "range": 4.6, "damage": 12.0, "rate": 0.72, "color": Color("#7ed957")},
 	"Cannon": {"cost": 125, "range": 3.7, "damage": 34.0, "rate": 1.45, "color": Color("#ff9f43")},
 	"Frost": {"cost": 145, "range": 4.1, "damage": 7.0, "rate": 0.95, "color": Color("#61d8ff")}
 }
-const PAD_POSITIONS: Array[Vector3] = [
-	Vector3(-9.0, 0.0, -2.9), Vector3(-9.0, 0.0, 0.0),
-	Vector3(-4.6, 0.0, -2.9), Vector3(-4.6, 0.0, 5.0),
-	Vector3(-3.8, 0.0, 0.4), Vector3(0.5, 0.0, 0.0),
-	Vector3(1.2, 0.0, -5.0), Vector3(5.5, 0.0, -5.0),
-	Vector3(5.4, 0.0, 2.5), Vector3(9.8, 0.0, 3.0),
-	Vector3(9.8, 0.0, -2.7), Vector3(0.8, 0.0, 6.7)
-]
-
 var gold := STARTING_GOLD
 var lives := STARTING_LIVES
 var wave := 0
@@ -25,7 +15,6 @@ var selected_tower: Dictionary = {}
 var towers: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
 var projectiles: Array[Dictionary] = []
-var pads: Array[Dictionary] = []
 var grid: BattlefieldGrid
 var route_finder: RouteFinder
 var placement_service: PlacementService
@@ -38,6 +27,11 @@ var blocked_overlay: MultiMeshInstance3D
 var route_visuals: Array[MeshInstance3D] = []
 var entry_markers: Array[MeshInstance3D] = []
 var exit_markers: Array[MeshInstance3D] = []
+var hud_hit_regions: Array[Control] = []
+var preview_node: MeshInstance3D
+var preview_cell := Vector2i(-1, -1)
+var preview_state := "none"
+var preview_reason := ""
 var total_path_length := 0.0
 var wave_active := false
 var spawn_remaining := 0
@@ -56,7 +50,6 @@ var wave_spawned := 0
 
 func _ready() -> void:
 	_build_battlefield()
-	_build_pads()
 	_build_camera()
 	_build_selection_ring()
 	_build_ui()
@@ -223,32 +216,6 @@ func _make_cell_overlay(cells: Array[Vector2i], mesh_size: Vector3, tint: Color,
 	add_child(overlay)
 	return overlay
 
-func _build_pads() -> void:
-	for i in range(PAD_POSITIONS.size()):
-		var pad_node := Node3D.new()
-		pad_node.position = PAD_POSITIONS[i]
-		add_child(pad_node)
-
-		var base := MeshInstance3D.new()
-		var base_mesh := CylinderMesh.new()
-		base_mesh.top_radius = 0.62
-		base_mesh.bottom_radius = 0.72
-		base_mesh.height = 0.22
-		base.mesh = base_mesh
-		base.position.y = 0.13
-		base.material_override = _material(Color("#d8c99b"))
-		pad_node.add_child(base)
-
-		var ring := MeshInstance3D.new()
-		var ring_mesh := TorusMesh.new()
-		ring_mesh.inner_radius = 0.55
-		ring_mesh.outer_radius = 0.62
-		ring.mesh = ring_mesh
-		ring.position.y = 0.26
-		ring.material_override = _material(Color("#f1dc9a"))
-		pad_node.add_child(ring)
-		pads.append({"position": PAD_POSITIONS[i], "cell": grid.world_to_cell(PAD_POSITIONS[i]), "node": pad_node, "tower": null})
-
 func _build_selection_ring() -> void:
 	selection_ring = MeshInstance3D.new()
 	var ring_mesh := TorusMesh.new()
@@ -315,7 +282,9 @@ func _build_ui() -> void:
 	top.offset_right = -14
 	top.offset_bottom = 72
 	top.add_theme_stylebox_override("panel", _panel_style(Color("#172c2b"), 0.92))
+	top.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(top)
+	hud_hit_regions.append(top)
 
 	var top_row := HBoxContainer.new()
 	top_row.add_theme_constant_override("separation", 22)
@@ -340,7 +309,9 @@ func _build_ui() -> void:
 	bottom.offset_right = -14
 	bottom.offset_bottom = -12
 	bottom.add_theme_stylebox_override("panel", _panel_style(Color("#172c2b"), 0.96))
+	bottom.mouse_filter = Control.MOUSE_FILTER_STOP
 	root.add_child(bottom)
+	hud_hit_regions.append(bottom)
 
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
@@ -405,10 +376,11 @@ func _material(color: Color) -> StandardMaterial3D:
 	return material
 
 func _select_tower_type(tower_name: String) -> void:
+	_cancel_placement()
 	selected_type = tower_name
 	selected_tower = {}
 	_refresh_selection_ring()
-	_show_message("Selected %s — tap an empty stone pad." % tower_name)
+	_show_message("Selected %s — tap an empty grid cell." % tower_name)
 	_update_hud()
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -422,7 +394,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		pressed = true
 		screen_position = event.position
-	if not pressed:
+	if not pressed or _is_pointer_over_hud(screen_position):
 		return
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
@@ -437,33 +409,81 @@ func _unhandled_input(event: InputEvent) -> void:
 	var world_position := origin + direction * distance
 	_handle_board_tap(world_position)
 
+func _is_pointer_over_hud(screen_position: Vector2) -> bool:
+	for region in hud_hit_regions:
+		if is_instance_valid(region) and region.visible and region.get_global_rect().has_point(screen_position):
+			return true
+	return false
+
 func _handle_board_tap(position: Vector3) -> void:
-	var nearest_pad := -1
-	var nearest_distance := 999.0
-	for i in range(pads.size()):
-		var pad_position: Vector3 = pads[i]["position"]
-		var distance := Vector2(position.x - pad_position.x, position.z - pad_position.z).length()
-		if distance < nearest_distance:
-			nearest_distance = distance
-			nearest_pad = i
-	if nearest_pad < 0 or nearest_distance > PAD_PICK_RADIUS:
+	_handle_cell_tap(grid.world_to_cell(position))
+
+func _handle_cell_tap(cell: Vector2i) -> void:
+	if not grid.contains(cell):
+		_cancel_placement()
+		_show_message("Choose a cell inside the battlefield.")
 		return
-	var pad: Dictionary = pads[nearest_pad]
-	if pad["tower"] == null:
-		_place_tower(nearest_pad)
-	else:
-		selected_tower = pad["tower"]
+	var existing_tower := _tower_at_cell(cell)
+	if not existing_tower.is_empty():
+		_cancel_placement()
+		selected_tower = existing_tower
 		_refresh_selection_ring()
 		_show_message("%s tower — level %d" % [selected_tower["type"], selected_tower["level"]])
 		_update_hud()
-
-func _place_tower(pad_index: int) -> void:
-	if pad_index < 0 or pad_index >= pads.size():
 		return
-	var cell: Vector2i = pads[pad_index]["cell"]
-	_place_tower_at_cell(cell, pad_index)
 
-func _place_tower_at_cell(cell: Vector2i, pad_index: int = -1) -> bool:
+	_show_placement_preview(cell)
+	if preview_state != "valid":
+		_show_message("Cannot build here: %s." % preview_reason.replace("_", " "))
+		return
+	if _place_tower_at_cell(cell):
+		_cancel_placement()
+
+func _tower_at_cell(cell: Vector2i) -> Dictionary:
+	for tower in towers:
+		if tower["cell"] == cell:
+			return tower
+	return {}
+
+func _show_placement_preview(cell: Vector2i) -> void:
+	preview_cell = cell
+	var data: Dictionary = TOWER_DATA[selected_type]
+	var validation: Dictionary = placement_service.can_place(grid, cell, entry_cells, exit_cells, gold, int(data["cost"]))
+	preview_reason = String(validation["reason"])
+	if bool(validation["valid"]):
+		preview_state = "valid"
+	elif preview_reason == "insufficient_gold":
+		preview_state = "unaffordable"
+	elif preview_reason == "occupied":
+		preview_state = "occupied"
+	else:
+		preview_state = "invalid"
+
+	if preview_node == null or not is_instance_valid(preview_node):
+		preview_node = MeshInstance3D.new()
+		var preview_mesh := BoxMesh.new()
+		preview_mesh.size = Vector3(0.94, 0.055, 0.94)
+		preview_node.mesh = preview_mesh
+		preview_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(preview_node)
+	preview_node.position = grid.cell_to_world(cell) + Vector3.UP * 0.19
+	preview_node.material_override = _material({
+		"valid": Color("#8bd66e"),
+		"unaffordable": Color("#e8a04a"),
+		"occupied": Color("#d75c54"),
+		"invalid": Color("#c95b58")
+	}[preview_state])
+	preview_node.visible = true
+
+func _cancel_placement() -> void:
+	if is_instance_valid(preview_node):
+		preview_node.queue_free()
+	preview_node = null
+	preview_cell = Vector2i(-1, -1)
+	preview_state = "none"
+	preview_reason = ""
+
+func _place_tower_at_cell(cell: Vector2i) -> bool:
 	var data: Dictionary = TOWER_DATA[selected_type]
 	var cost: int = int(data["cost"])
 	if gold < cost:
@@ -483,11 +503,8 @@ func _place_tower_at_cell(cell: Vector2i, pad_index: int = -1) -> bool:
 		return false
 
 	gold -= cost
-	var pad_position: Vector3 = grid.cell_to_world(cell)
-	if pad_index >= 0:
-		pad_position = pads[pad_index]["position"]
 	var tower_node := Node3D.new()
-	tower_node.position = pad_position + Vector3.UP * 0.22
+	tower_node.position = grid.cell_to_world(cell) + Vector3.UP * 0.22
 	add_child(tower_node)
 
 	var base := MeshInstance3D.new()
@@ -561,7 +578,6 @@ func _place_tower_at_cell(cell: Vector2i, pad_index: int = -1) -> bool:
 		"type": selected_type,
 		"level": 1,
 		"node": tower_node,
-		"pad_index": pad_index,
 		"cell": cell,
 		"range": float(data["range"]),
 		"damage": float(data["damage"]),
@@ -570,8 +586,6 @@ func _place_tower_at_cell(cell: Vector2i, pad_index: int = -1) -> bool:
 		"color": data["color"]
 	}
 	towers.append(tower)
-	if pad_index >= 0:
-		pads[pad_index]["tower"] = tower
 	selected_tower = tower
 	tower_node.scale = Vector3.ONE * 0.72
 	var build_tween := create_tween()
@@ -600,12 +614,9 @@ func _sell_selected() -> void:
 		return
 	var tower: Dictionary = selected_tower
 	gold += int(TOWER_DATA[tower["type"]]["cost"] * 0.65)
-	var pad_index: int = int(tower["pad_index"])
 	if is_instance_valid(tower["node"]):
 		tower["node"].queue_free()
 	grid.set_blocked(tower["cell"], false)
-	if pad_index >= 0 and pad_index < pads.size():
-		pads[pad_index]["tower"] = null
 	towers.erase(tower)
 	selected_tower = {}
 	_refresh_enemy_routes()
