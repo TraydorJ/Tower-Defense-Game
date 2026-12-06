@@ -16,6 +16,8 @@ func can_place(
 		return _result(false, "out_of_bounds", routes)
 	if not grid.is_walkable(cell):
 		return _result(false, "occupied", routes)
+	if not grid.is_buildable(cell):
+		return _result(false, "not_buildable", routes)
 	if entries.has(cell) or exits.has(cell):
 		return _result(false, "entry_or_exit", routes)
 	if available_gold < tower_cost:
@@ -38,7 +40,7 @@ func can_place(
 	return _result(true, "ok", routes)
 
 func apply_placement(grid: BattlefieldGrid, cell: Vector2i) -> bool:
-	if not grid.contains(cell) or not grid.is_walkable(cell):
+	if not grid.is_buildable(cell):
 		return false
 	grid.set_blocked(cell, true)
 	return true
