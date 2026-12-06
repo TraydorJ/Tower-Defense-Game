@@ -17,10 +17,10 @@ func _run() -> void:
 
 	_check(game.gold == 260, "Starting gold should be 260")
 	_check(game.lives == 20, "Starting lives should be 20")
-	_check(game.pads.size() == 12, "Expected 12 build pads")
+	_check(game.grid.board_size == Vector2i(24, 16), "Expected a 24 by 16 build grid")
 	_check(game.total_path_length > 30.0, "Enemy route should have a valid length")
 
-	game._place_tower(0)
+	game._place_tower_at_cell(Vector2i(3, 5))
 	_check(game.towers.size() == 1, "Tower placement should create one tower")
 	_check(game.gold == 180, "Archer placement should deduct 80 gold")
 	_check(game.selection_ring.visible, "Selected tower should show its attack range")
@@ -62,7 +62,6 @@ func _run() -> void:
 	_check(game.enemies.back()["kind"] == "brute", "Wave three should include a heavy brute")
 	_check(int(game.enemies.back()["armor_parts"]) == 3, "Brutes should have three visible armor pieces")
 	_check(game.enemies.back()["body"] is MeshInstance3D, "Enemy should expose an animated body mesh")
-	_check(game.PAD_PICK_RADIUS > 0.82, "Build pad touch target should be more forgiving")
 	_check(float(game.enemies.back()["speed"]) < runner_speed, "Brutes should move slower than runners")
 	_check(float(game.enemies.back()["max_health"]) > float(game.enemies[-2]["max_health"]), "Brutes should have substantially more health")
 
@@ -71,6 +70,14 @@ func _run() -> void:
 	test_enemy_repaths_after_accepted_placement(game)
 	test_enemy_is_not_trapped_by_placement_near_its_cell(game)
 	test_existing_combat_damage_still_works_after_route_migration(game)
+	_clear_enemies(game)
+	_clear_towers(game)
+	game.gold = 1000
+	test_valid_tap_places_tower_and_deducts_cost_once(game)
+	test_invalid_tap_preserves_gold_and_selection(game)
+	test_occupied_cell_selects_existing_tower(game)
+	test_hud_input_does_not_place_tower(game)
+	test_cancel_clears_preview_without_spending_gold(game)
 
 	game.queue_free()
 	if failures > 0:
@@ -199,6 +206,106 @@ func test_existing_combat_damage_still_works_after_route_migration(game: Node3D)
 	_check(not game.projectiles.is_empty(), "tower must still fire at enemies following computed routes")
 	game._update_projectiles(1.0)
 	_check(float(enemy["health"]) < health_before, "computed-route enemies must still receive combat damage")
+
+
+func test_valid_tap_places_tower_and_deducts_cost_once(game: Node3D) -> void:
+	_clear_towers(game)
+	game.gold = 1000
+	game._select_tower_type("Archer")
+	_check(game.has_method("_handle_cell_tap"), "game controller must handle grid-cell taps")
+	if not game.has_method("_handle_cell_tap"):
+		return
+	var gold_before: int = game.gold
+	var cell := Vector2i(4, 8)
+	game.call("_handle_cell_tap", cell)
+	_check(game.towers.size() == 1, "valid cell tap must create exactly one tower")
+	_check(game.gold == gold_before - 80, "valid cell tap must deduct the selected tower cost once")
+	game.call("_handle_cell_tap", cell)
+	_check(game.towers.size() == 1, "tapping the same occupied cell must select rather than duplicate a tower")
+	_check(game.gold == gold_before - 80, "selecting an existing tower must not deduct gold again")
+
+func test_invalid_tap_preserves_gold_and_selection(game: Node3D) -> void:
+	_clear_towers(game)
+	game.gold = 1000
+	game._select_tower_type("Cannon")
+	var gold_before: int = game.gold
+	var selected_before: String = game.selected_type
+	_check(game.has_method("_handle_cell_tap"), "game controller must handle grid-cell taps")
+	if not game.has_method("_handle_cell_tap"):
+		return
+	game.call("_handle_cell_tap", Vector2i(11, 2))
+	_check(game.gold == gold_before, "invalid cell tap must not spend gold")
+	_check(game.selected_type == selected_before, "invalid cell tap must preserve selected tower type")
+	_check(game.towers.is_empty(), "invalid cell tap must not create a tower")
+
+func test_occupied_cell_selects_existing_tower(game: Node3D) -> void:
+	_clear_towers(game)
+	game.gold = 1000
+	game._select_tower_type("Archer")
+	var cell := Vector2i(6, 8)
+	_check(game.has_method("_handle_cell_tap"), "game controller must handle grid-cell taps")
+	if not game.has_method("_handle_cell_tap"):
+		return
+	game.call("_handle_cell_tap", cell)
+	if game.towers.is_empty():
+		_check(false, "test setup must create a tower to select")
+		return
+	var existing: Dictionary = game.towers.back()
+	game._select_tower_type("Cannon")
+	var gold_before: int = game.gold
+	game.call("_handle_cell_tap", cell)
+	_check(game.selected_tower.get("cell") == cell, "occupied cell tap must select the existing tower")
+	_check(game.selected_tower.get("type") == "Archer", "occupied cell tap must not replace the existing tower")
+	_check(game.gold == gold_before, "selecting an occupied cell must not spend gold")
+	_check(game.towers.size() == 1 and game.towers[0] == existing, "occupied cell tap must not create a duplicate tower")
+
+func test_hud_input_does_not_place_tower(game: Node3D) -> void:
+	_clear_towers(game)
+	game.gold = 1000
+	game._select_tower_type("Archer")
+	var regions: Array = game.get("hud_hit_regions")
+	_check(not regions.is_empty(), "HUD panels must be registered as pointer hit regions")
+	if regions.is_empty():
+		return
+	var region: Control = regions[0]
+	var rect := region.get_global_rect()
+	_check(rect.size.x > 0.0 and rect.size.y > 0.0, "HUD hit region must have a measurable screen rectangle")
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = true
+	event.position = rect.get_center()
+	var gold_before: int = game.gold
+	game._unhandled_input(event)
+	_check(game.towers.is_empty(), "HUD pointer input must not create a battlefield tower")
+	_check(game.gold == gold_before, "HUD pointer input must not consume gold")
+
+func test_cancel_clears_preview_without_spending_gold(game: Node3D) -> void:
+	_clear_towers(game)
+	game.gold = 1000
+	game._select_tower_type("Archer")
+	_check(game.has_method("_show_placement_preview"), "game controller must show a placement preview")
+	_check(game.has_method("_cancel_placement"), "game controller must cancel placement previews")
+	if not game.has_method("_show_placement_preview") or not game.has_method("_cancel_placement"):
+		return
+	var gold_before: int = game.gold
+	game.call("_show_placement_preview", Vector2i(7, 8))
+	var preview: MeshInstance3D = game.get("preview_node")
+	_check(preview != null and preview.visible, "placement preview must be visible before cancellation")
+	_check(game.gold == gold_before, "showing a placement preview must not spend gold")
+	game.call("_cancel_placement")
+	_check(game.get("preview_state") == "none", "cancelling must clear the preview state")
+	_check(game.get("preview_node") == null or not preview.visible, "cancelling must hide or release the preview node")
+	_check(game.gold == gold_before, "cancelling placement must not spend gold")
+
+func _clear_towers(game: Node3D) -> void:
+	for tower in game.towers:
+		if is_instance_valid(tower["node"]):
+			tower["node"].queue_free()
+		game.grid.set_blocked(tower["cell"], false)
+	game.towers.clear()
+	game.selected_tower = {}
+	game._refresh_enemy_routes()
+	game._refresh_selection_ring()
 
 func _clear_enemies(game: Node3D) -> void:
 	for enemy in game.enemies:
