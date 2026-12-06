@@ -76,15 +76,7 @@ jobs:
         run: |
           APK=build/VerdantBastion-debug.apk
           unzip -t "$APK" >/dev/null
-          unzip -Z1 "$APK" | grep -q '^lib/arm64-v8a/libgodot_android.so        uses: actions/upload-artifact@v4
-        with:
-          name: verdant-bastion-android-debug
-          path: |
-            build/VerdantBastion-debug.apk
-            build/VerdantBastion-debug.apk.sha256
-          if-no-files-found: error
-          retention-days: 14
-
+          unzip -Z1 "$APK" | grep -q '^lib/arm64-v8a/libgodot_android.so$'
           if unzip -Z1 "$APK" | grep -qE '^lib/(armeabi-v7a|x86|x86_64)/'; then
             echo "Unexpected non-ARM64 native library found"
             exit 1
@@ -93,10 +85,12 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose --print-certs "$APK"
           sha256sum "$APK" | tee "$APK.sha256"
 
-      - name: Upload installable debug APK
+      - name: Upload installable debug APK and checksum
         uses: actions/upload-artifact@v4
         with:
           name: verdant-bastion-android-debug
-          path: build/VerdantBastion-debug.apk
+          path: |
+            build/VerdantBastion-debug.apk
+            build/VerdantBastion-debug.apk.sha256
           if-no-files-found: error
           retention-days: 14
