@@ -703,15 +703,6 @@ func _repath_enemy(enemy: Dictionary) -> bool:
 	return true
 
 
-func _position_on_path(distance: float) -> Vector3:
-	var remaining := distance
-	for i in range(path_lengths.size()):
-		var segment_length: float = path_lengths[i]
-		if remaining <= segment_length:
-			var t := clampf(remaining / segment_length, 0.0, 1.0)
-			return PATH_POINTS[i].lerp(PATH_POINTS[i + 1], t)
-		remaining -= segment_length
-	return PATH_POINTS[PATH_POINTS.size() - 1]
 
 func _update_enemies(delta: float) -> void:
 	for i in range(enemies.size() - 1, -1, -1):
