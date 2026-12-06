@@ -8,18 +8,6 @@ const TOWER_DATA := {
 	"Cannon": {"cost": 125, "range": 3.7, "damage": 34.0, "rate": 1.45, "color": Color("#ff9f43")},
 	"Frost": {"cost": 145, "range": 4.1, "damage": 7.0, "rate": 0.95, "color": Color("#61d8ff")}
 }
-const PATH_POINTS: Array[Vector3] = [
-	Vector3(-11.0, 0.0, -5.4),
-	Vector3(-6.7, 0.0, -5.4),
-	Vector3(-6.7, 0.0, 2.9),
-	Vector3(-1.8, 0.0, 2.9),
-	Vector3(-1.8, 0.0, -2.8),
-	Vector3(3.4, 0.0, -2.8),
-	Vector3(3.4, 0.0, 5.2),
-	Vector3(8.0, 0.0, 5.2),
-	Vector3(8.0, 0.0, 0.2),
-	Vector3(11.0, 0.0, 0.2)
-]
 const PAD_POSITIONS: Array[Vector3] = [
 	Vector3(-9.0, 0.0, -2.9), Vector3(-9.0, 0.0, 0.0),
 	Vector3(-4.6, 0.0, -2.9), Vector3(-4.6, 0.0, 5.0),
@@ -38,6 +26,12 @@ var towers: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
 var projectiles: Array[Dictionary] = []
 var pads: Array[Dictionary] = []
+var grid: BattlefieldGrid
+var route_finder: RouteFinder
+var placement_service: PlacementService
+var entry_cells: Array[Vector2i] = []
+var exit_cells: Array[Vector2i] = []
+var route_version := 0
 var path_lengths: Array[float] = []
 var total_path_length := 0.0
 var wave_active := false
@@ -56,6 +50,7 @@ var selection_ring: MeshInstance3D
 var wave_spawned := 0
 
 func _ready() -> void:
+	_configure_battlefield()
 	_build_world()
 	_build_path()
 	_build_pads()
@@ -102,34 +97,43 @@ func _build_world() -> void:
 			tuft.material_override = _material(Color("#75a85d"))
 			add_child(tuft)
 
+func _configure_battlefield() -> void:
+	grid = BattlefieldGrid.new()
+	grid.configure(Vector2i(24, 16), 1.0, Vector3(-12.0, 0.0, -8.0))
+	route_finder = RouteFinder.new()
+	placement_service = PlacementService.new()
+	entry_cells = [Vector2i(0, 2), Vector2i(0, 13)]
+	exit_cells = [Vector2i(23, 2), Vector2i(23, 13)]
+	for entry in entry_cells:
+		grid.set_buildable(entry, false)
+	for exit_cell in exit_cells:
+		grid.set_buildable(exit_cell, false)
+
+	# Authored islands shape the two initial lanes without disconnecting either entry.
+	for y in range(6):
+		grid.set_blocked(Vector2i(11, y), true)
+	for y in range(10, 16):
+		grid.set_blocked(Vector2i(15, y), true)
+
 func _build_path() -> void:
 	path_lengths.clear()
 	total_path_length = 0.0
-	for i in range(PATH_POINTS.size() - 1):
-		var a: Vector3 = PATH_POINTS[i]
-		var b: Vector3 = PATH_POINTS[i + 1]
-		var direction := b - a
-		var length := direction.length()
-		path_lengths.append(length)
-		total_path_length += length
-
-		var segment := MeshInstance3D.new()
-		var mesh := BoxMesh.new()
-		mesh.size = Vector3(1.65, 0.16, length + 0.06)
-		segment.mesh = mesh
-		segment.position = (a + b) * 0.5 + Vector3.UP * 0.12
-		segment.rotation.y = atan2(direction.x, direction.z)
-		segment.material_override = _material(Color("#c6a878"))
-		add_child(segment)
-
-		var edge := MeshInstance3D.new()
-		var edge_mesh := BoxMesh.new()
-		edge_mesh.size = Vector3(1.78, 0.07, length + 0.1)
-		edge.mesh = edge_mesh
-		edge.position = (a + b) * 0.5 + Vector3.UP * 0.06
-		edge.rotation.y = segment.rotation.y
-		edge.material_override = _material(Color("#8c704e"))
-		add_child(edge)
+	for entry_index in range(entry_cells.size()):
+		var path: Array[Vector2i] = route_finder.find_path(grid, entry_cells[entry_index], exit_cells)
+		if path.is_empty():
+			continue
+		if entry_index == 0:
+			total_path_length = _route_length(path)
+			for i in range(path.size() - 1):
+				path_lengths.append(1.0)
+		for cell in path:
+			var tile := MeshInstance3D.new()
+			var tile_mesh := BoxMesh.new()
+			tile_mesh.size = Vector3(0.98, 0.14, 0.98)
+			tile.mesh = tile_mesh
+			tile.position = grid.cell_to_world(cell) + Vector3.UP * 0.12
+			tile.material_override = _material(Color("#c6a878"))
+			add_child(tile)
 
 func _build_pads() -> void:
 	for i in range(PAD_POSITIONS.size()):
@@ -155,7 +159,7 @@ func _build_pads() -> void:
 		ring.position.y = 0.26
 		ring.material_override = _material(Color("#f1dc9a"))
 		pad_node.add_child(ring)
-		pads.append({"position": PAD_POSITIONS[i], "node": pad_node, "tower": null})
+		pads.append({"position": PAD_POSITIONS[i], "cell": grid.world_to_cell(PAD_POSITIONS[i]), "node": pad_node, "tower": null})
 
 func _build_selection_ring() -> void:
 	selection_ring = MeshInstance3D.new()
@@ -359,15 +363,36 @@ func _handle_board_tap(position: Vector3) -> void:
 		_update_hud()
 
 func _place_tower(pad_index: int) -> void:
+	if pad_index < 0 or pad_index >= pads.size():
+		return
+	var cell: Vector2i = pads[pad_index]["cell"]
+	_place_tower_at_cell(cell, pad_index)
+
+func _place_tower_at_cell(cell: Vector2i, pad_index: int = -1) -> bool:
 	var data: Dictionary = TOWER_DATA[selected_type]
 	var cost: int = int(data["cost"])
 	if gold < cost:
 		_show_message("Not enough gold for %s." % selected_type)
-		return
+		return false
+
+	var validation: Dictionary = placement_service.can_place(grid, cell, entry_cells, exit_cells, gold, cost)
+	if not bool(validation["valid"]):
+		_show_message("Cannot build here: %s." % String(validation["reason"]).replace("_", " "))
+		return false
+	if not placement_service.apply_placement(grid, cell):
+		return false
+	if not _refresh_enemy_routes():
+		grid.set_blocked(cell, false)
+		_refresh_enemy_routes()
+		_show_message("Cannot build here: route unavailable.")
+		return false
+
 	gold -= cost
-	var pad: Dictionary = pads[pad_index]
+	var pad_position: Vector3 = grid.cell_to_world(cell)
+	if pad_index >= 0:
+		pad_position = pads[pad_index]["position"]
 	var tower_node := Node3D.new()
-	tower_node.position = pad["position"] + Vector3.UP * 0.22
+	tower_node.position = pad_position + Vector3.UP * 0.22
 	add_child(tower_node)
 
 	var base := MeshInstance3D.new()
@@ -442,6 +467,7 @@ func _place_tower(pad_index: int) -> void:
 		"level": 1,
 		"node": tower_node,
 		"pad_index": pad_index,
+		"cell": cell,
 		"range": float(data["range"]),
 		"damage": float(data["damage"]),
 		"rate": float(data["rate"]),
@@ -449,7 +475,8 @@ func _place_tower(pad_index: int) -> void:
 		"color": data["color"]
 	}
 	towers.append(tower)
-	pads[pad_index]["tower"] = tower
+	if pad_index >= 0:
+		pads[pad_index]["tower"] = tower
 	selected_tower = tower
 	tower_node.scale = Vector3.ONE * 0.72
 	var build_tween := create_tween()
@@ -457,6 +484,7 @@ func _place_tower(pad_index: int) -> void:
 	_refresh_selection_ring()
 	_show_message("%s tower built!" % selected_type)
 	_update_hud()
+	return true
 
 func _upgrade_selected() -> void:
 	if selected_tower.is_empty():
@@ -477,12 +505,15 @@ func _sell_selected() -> void:
 		return
 	var tower: Dictionary = selected_tower
 	gold += int(TOWER_DATA[tower["type"]]["cost"] * 0.65)
-	var pad_index: int = tower["pad_index"]
+	var pad_index: int = int(tower["pad_index"])
 	if is_instance_valid(tower["node"]):
 		tower["node"].queue_free()
-	pads[pad_index]["tower"] = null
+	grid.set_blocked(tower["cell"], false)
+	if pad_index >= 0 and pad_index < pads.size():
+		pads[pad_index]["tower"] = null
 	towers.erase(tower)
 	selected_tower = {}
+	_refresh_enemy_routes()
 	_refresh_selection_ring()
 	_show_message("Tower sold.")
 	_update_hud()
@@ -591,7 +622,12 @@ func _spawn_enemy(spawn_index: int = -1) -> void:
 	health_fill.material_override = _material(Color("#80d77a"))
 	enemy.add_child(health_fill)
 
-	enemy.position = PATH_POINTS[0] + Vector3.UP * 0.48
+	var entry_index := posmod(spawn_index if spawn_index >= 0 else 0, entry_cells.size())
+	var path: Array[Vector2i] = route_finder.find_path(grid, entry_cells[entry_index], exit_cells)
+	if path.is_empty():
+		enemy.queue_free()
+		return
+	enemy.position = grid.cell_to_world(path.front()) + Vector3.UP * 0.48
 	var health := 42.0 + float(wave) * 12.0
 	var speed := 1.8 + float(wave) * 0.045
 	if kind == "runner":
@@ -600,9 +636,15 @@ func _spawn_enemy(spawn_index: int = -1) -> void:
 	elif kind == "brute":
 		health *= 2.8
 		speed *= 0.58
+	var route_length := _route_length(path)
 	enemies.append({
 		"node": enemy,
 		"distance": 0.0,
+		"path": path,
+		"path_distance": 0.0,
+		"path_length": route_length,
+		"route_version": route_version,
+		"current_cell": path.front(),
 		"health": health,
 		"max_health": health,
 		"speed": speed,
@@ -613,6 +655,53 @@ func _spawn_enemy(spawn_index: int = -1) -> void:
 		"animation_phase": randf() * TAU,
 		"health_fill": health_fill
 	})
+
+func _route_length(path: Array[Vector2i]) -> float:
+	var length := 0.0
+	for i in range(path.size() - 1):
+		length += grid.cell_to_world(path[i]).distance_to(grid.cell_to_world(path[i + 1]))
+	return length
+
+func _position_on_route(path: Array[Vector2i], distance: float) -> Vector3:
+	if path.is_empty():
+		return Vector3.ZERO
+	var remaining := maxf(0.0, distance)
+	for i in range(path.size() - 1):
+		var start: Vector3 = grid.cell_to_world(path[i])
+		var finish: Vector3 = grid.cell_to_world(path[i + 1])
+		var segment_length := start.distance_to(finish)
+		if remaining <= segment_length:
+			return start.lerp(finish, clampf(remaining / segment_length, 0.0, 1.0))
+		remaining -= segment_length
+	return grid.cell_to_world(path.back())
+
+func _refresh_enemy_routes() -> bool:
+	route_version += 1
+	for enemy in enemies:
+		if not _repath_enemy(enemy):
+			return false
+	return true
+
+func _repath_enemy(enemy: Dictionary) -> bool:
+	var current_cell: Vector2i = enemy.get("current_cell", grid.world_to_cell(enemy["node"].position))
+	var current_cell_was_blocked := not grid.is_walkable(current_cell)
+	if current_cell_was_blocked:
+		grid.set_blocked(current_cell, false)
+	var path: Array[Vector2i] = route_finder.find_path(grid, current_cell, exit_cells)
+	if current_cell_was_blocked:
+		grid.set_blocked(current_cell, true)
+	if path.is_empty():
+		return false
+	enemy["path"] = path
+	enemy["path_distance"] = 0.0
+	enemy["distance"] = 0.0
+	enemy["path_length"] = _route_length(path)
+	enemy["current_cell"] = current_cell
+	enemy["route_version"] = route_version
+	var enemy_node: Node3D = enemy["node"]
+	enemy_node.position = grid.cell_to_world(current_cell) + Vector3.UP * 0.48
+	return true
+
 
 func _position_on_path(distance: float) -> Vector3:
 	var remaining := distance
@@ -631,15 +720,24 @@ func _update_enemies(delta: float) -> void:
 		if enemy["slow"] > 0.0:
 			enemy["slow"] = maxf(0.0, float(enemy["slow"]) - delta)
 			movement_factor = 0.55
-		enemy["distance"] = float(enemy["distance"]) + float(enemy["speed"]) * movement_factor * delta
-		if float(enemy["distance"]) >= total_path_length:
+		var path_distance := float(enemy["path_distance"])
+		# Keep the legacy distance alias writable for existing gameplay/debug tooling.
+		if not is_equal_approx(float(enemy["distance"]), path_distance):
+			path_distance = float(enemy["distance"])
+		path_distance += float(enemy["speed"]) * movement_factor * delta
+		enemy["path_distance"] = path_distance
+		enemy["distance"] = path_distance
+		if path_distance >= float(enemy["path_length"]):
 			_remove_enemy(i, false)
 			lives -= 1
 			if lives <= 0:
 				_end_game()
 			continue
 		var enemy_node: Node3D = enemy["node"]
-		enemy_node.position = _position_on_path(float(enemy["distance"])) + Vector3.UP * 0.48
+		var path: Array[Vector2i] = enemy["path"]
+		var route_position := _position_on_route(path, path_distance)
+		enemy_node.position = route_position + Vector3.UP * 0.48
+		enemy["current_cell"] = grid.world_to_cell(route_position)
 		enemy["animation_phase"] = float(enemy["animation_phase"]) + delta * (7.0 if enemy["kind"] == "runner" else 4.0)
 		var body_node: Node3D = enemy["body"]
 		body_node.position.y = sin(float(enemy["animation_phase"])) * 0.055
