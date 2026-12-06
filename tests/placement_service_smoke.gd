@@ -23,6 +23,7 @@ func _run() -> void:
 	test_insufficient_gold_is_rejected()
 	test_placement_that_blocks_all_routes_is_rejected()
 	test_rejected_placement_does_not_mutate_grid()
+	test_validation_returns_one_route_per_entry_when_one_is_blocked()
 
 	if failures == 0:
 		print("PLACEMENT_SERVICE_SMOKE_TEST: PASS")
@@ -94,6 +95,19 @@ func test_rejected_placement_does_not_mutate_grid() -> void:
 	var result: Dictionary = service.can_place(grid, candidate, entries, exits, 100, 50)
 	_check(not bool(result["valid"]), "the only corridor cell must not be accepted")
 	_check(grid.is_walkable(candidate) == before, "rejected validation must leave grid occupancy unchanged")
+
+func test_validation_returns_one_route_per_entry_when_one_is_blocked() -> void:
+	var grid := _make_grid(Vector2i(3, 1))
+	var service: Object = placement_script.new()
+	var entries: Array[Vector2i] = [Vector2i(0, 0), Vector2i(2, 0)]
+	var exits: Array[Vector2i] = [Vector2i(2, 0)]
+	var result: Dictionary = service.can_place(grid, Vector2i(1, 0), entries, exits, 100, 50)
+	_check(not bool(result["valid"]), "blocking one entry's only route must reject placement")
+	_check(result["routes"].size() == 2, "validation must return one route for every entry, even after a route fails")
+	if result["routes"].size() == 2:
+		var second_route: Array = result["routes"][1]
+		_check(second_route.front() == Vector2i(2, 0), "route results must retain entry order after a prior entry fails")
+
 
 func _make_grid(size: Vector2i) -> Object:
 	var grid: Object = grid_script.new()
