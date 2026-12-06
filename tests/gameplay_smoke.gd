@@ -63,15 +63,10 @@ func _run() -> void:
 	_check(float(game.enemies.back()["max_health"]) > float(game.enemies[-2]["max_health"]), "Brutes should have substantially more health")
 
 	game.gold = 1000
-	print("GAMEPLAY_DIAG: begin computed-route tests")
 	test_spawned_enemy_uses_computed_route(game)
-	print("GAMEPLAY_DIAG: spawn route test returned")
 	test_enemy_repaths_after_accepted_placement(game)
-	print("GAMEPLAY_DIAG: accepted-placement reroute test returned")
 	test_enemy_is_not_trapped_by_placement_near_its_cell(game)
-	print("GAMEPLAY_DIAG: near-enemy placement test returned")
 	test_existing_combat_damage_still_works_after_route_migration(game)
-	print("GAMEPLAY_DIAG: combat regression test returned")
 
 	game.queue_free()
 	if failures > 0:
@@ -85,7 +80,6 @@ func _run() -> void:
 func test_spawned_enemy_uses_computed_route(game: Node3D) -> void:
 	_clear_enemies(game)
 	game._spawn_enemy(0)
-	print("GAMEPLAY_DIAG: spawned route enemy count=%d" % game.enemies.size())
 	var enemy: Dictionary = game.enemies.back()
 	_check(enemy.has("path"), "spawned enemy must store its computed route")
 	if not enemy.has("path"):
@@ -99,6 +93,12 @@ func test_spawned_enemy_uses_computed_route(game: Node3D) -> void:
 	_check(path.front() == entries[0], "enemy route must begin at its configured entry")
 	_check(exits.has(path.back()), "enemy route must end at a configured exit")
 	_check(int(enemy["route_version"]) == int(game.get("route_version")), "enemy must record the current route version")
+	_clear_enemies(game)
+	game._spawn_enemy(1)
+	var second_entry_enemy: Dictionary = game.enemies.back()
+	var second_path: Array = second_entry_enemy["path"]
+	_check(second_path.front() == entries[1], "second spawn must begin at the second configured entry")
+	_check(exits.has(second_path.back()), "second spawn must also reach a configured exit")
 
 func test_enemy_repaths_after_accepted_placement(game: Node3D) -> void:
 	_clear_enemies(game)
@@ -114,9 +114,7 @@ func test_enemy_repaths_after_accepted_placement(game: Node3D) -> void:
 	var placement_cell: Vector2i = old_path[old_path.size() / 2]
 	var old_version: int = int(enemy["route_version"])
 	_check(grid.is_buildable(placement_cell), "an active route cell must be eligible for route-shaping placement")
-	print("GAMEPLAY_DIAG: reroute placement cell=%s" % placement_cell)
 	var accepted: bool = game.call("_place_tower_at_cell", placement_cell)
-	print("GAMEPLAY_DIAG: reroute placement returned=%s" % accepted)
 	_check(accepted, "a placement preserving all entry routes must be accepted")
 	_check(not grid.is_walkable(placement_cell), "accepted tower placement must occupy its grid cell")
 	_check(not enemy["path"].has(placement_cell), "enemy must be rerouted around the newly occupied cell")
@@ -137,9 +135,7 @@ func test_enemy_is_not_trapped_by_placement_near_its_cell(game: Node3D) -> void:
 	if path.size() < 2:
 		return
 	var next_cell: Vector2i = path[1]
-	print("GAMEPLAY_DIAG: near-enemy current=%s next=%s" % [current_cell, next_cell])
 	var accepted: bool = game.call("_place_tower_at_cell", next_cell)
-	print("GAMEPLAY_DIAG: near-enemy placement returned=%s" % accepted)
 	_check(accepted, "blocking the next cell must be accepted when an alternate route exists")
 	_check(not enemy["path"].is_empty(), "enemy must retain a route after a nearby placement")
 	_check(enemy["path"].front() == current_cell, "repath must begin at the enemy's current cell")
