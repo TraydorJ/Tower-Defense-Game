@@ -78,6 +78,7 @@ func _run() -> void:
 	test_occupied_cell_selects_existing_tower(game)
 	test_hud_input_does_not_place_tower(game)
 	test_cancel_clears_preview_without_spending_gold(game)
+	test_preview_states_cover_valid_invalid_occupied_and_unaffordable(game)
 
 	game.queue_free()
 	if failures > 0:
@@ -300,6 +301,31 @@ func test_cancel_clears_preview_without_spending_gold(game: Node3D) -> void:
 	_check(game.get("preview_state") == "none", "cancelling must clear the preview state")
 	_check(game.get("preview_node") == null or not preview.visible, "cancelling must hide or release the preview node")
 	_check(game.gold == gold_before, "cancelling placement must not spend gold")
+
+
+func test_preview_states_cover_valid_invalid_occupied_and_unaffordable(game: Node3D) -> void:
+	_clear_towers(game)
+	game.gold = 1000
+	game._select_tower_type("Archer")
+	var grid: Object = game.get("grid")
+	var valid_cell := Vector2i(8, 8)
+	var gold_before: int = game.gold
+	game._show_placement_preview(valid_cell)
+	_check(game.get("preview_state") == "valid", "affordable walkable cells must show a valid preview")
+	_check(grid.is_walkable(valid_cell), "previewing a valid cell must not occupy it")
+	_check(game.gold == gold_before, "previewing a valid cell must not spend gold")
+
+	game._show_placement_preview(game.entry_cells[0])
+	_check(game.get("preview_state") == "invalid", "reserved objective cells must show an invalid preview")
+
+	var occupied_cell := Vector2i(6, 8)
+	_check(game._place_tower_at_cell(occupied_cell), "test setup must place a tower for occupied preview")
+	game._show_placement_preview(occupied_cell)
+	_check(game.get("preview_state") == "occupied", "existing tower cells must show an occupied preview")
+
+	game.gold = 0
+	game._show_placement_preview(Vector2i(9, 8))
+	_check(game.get("preview_state") == "unaffordable", "cells that exceed available gold must show an unaffordable preview")
 
 func _clear_towers(game: Node3D) -> void:
 	for tower in game.towers:
