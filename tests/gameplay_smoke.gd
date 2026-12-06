@@ -11,6 +11,7 @@ func _run() -> void:
 	root.add_child(game)
 	await process_frame
 
+	test_match_starts_in_build_phase(game)
 	test_camera_is_elevated_and_current(game)
 	test_build_cells_match_grid_bounds(game)
 	test_path_and_objective_cells_are_not_buildable(game)
@@ -79,6 +80,12 @@ func _run() -> void:
 	test_hud_input_does_not_place_tower(game)
 	test_cancel_clears_preview_without_spending_gold(game)
 	test_preview_states_cover_valid_invalid_occupied_and_unaffordable(game)
+	_clear_enemies(game)
+	_clear_towers(game)
+	test_wave_start_enters_wave_active(game)
+	test_clearing_fifth_wave_triggers_victory(game)
+	test_zero_lives_triggers_defeat(game)
+	test_match_end_disables_further_placement_and_wave_start(game)
 
 	game.queue_free()
 	if failures > 0:
@@ -89,6 +96,64 @@ func _run() -> void:
 		quit(0)
 
 
+
+
+func test_match_starts_in_build_phase(game: Node3D) -> void:
+	_check(int(game.get("match_state")) == 0, "new match must start in BUILD_PHASE")
+
+func test_wave_start_enters_wave_active(game: Node3D) -> void:
+	game.wave = 0
+	game._set_match_state(0)
+	game._start_wave()
+	_check(game.wave == 1, "starting the first wave must advance the wave number")
+	_check(int(game.get("match_state")) == 1, "starting a wave must enter WAVE_ACTIVE")
+	_check(game.wave_active, "legacy wave_active flag must reflect WAVE_ACTIVE")
+
+func test_clearing_fifth_wave_triggers_victory(game: Node3D) -> void:
+	game._clear_enemies(game) if game.has_method("_clear_enemies") else null
+	game.wave = 4
+	game._set_match_state(0)
+	game._start_wave()
+	_check(game.wave == 5, "fifth wave must start after the fourth wave")
+	_check(int(game.get("match_state")) == 1, "fifth wave must enter WAVE_ACTIVE")
+	game.spawn_remaining = 0
+	game.enemies.clear()
+	game._update_wave_spawning(0.016)
+	_check(int(game.get("match_state")) == 2, "clearing the fifth wave must trigger VICTORY")
+	_check(game.game_over, "victory must end active gameplay")
+
+func test_zero_lives_triggers_defeat(game: Node3D) -> void:
+	game._clear_enemies(game)
+	game.wave = 1
+	game.lives = 1
+	game._set_match_state(1)
+	game._spawn_enemy(0)
+	if game.enemies.is_empty():
+		_check(false, "defeat test setup must spawn an enemy")
+		return
+	var enemy: Dictionary = game.enemies.back()
+	var beyond_path: float = float(enemy["path_length"]) + 1.0
+	enemy["path_distance"] = beyond_path
+	enemy["distance"] = beyond_path
+	game._update_enemies(0.01)
+	_check(game.lives == 0, "enemy escape must decrement the final life")
+	_check(int(game.get("match_state")) == 3, "zero lives must trigger DEFEAT")
+	_check(game.game_over, "defeat must end active gameplay")
+
+func test_match_end_disables_further_placement_and_wave_start(game: Node3D) -> void:
+	game._clear_enemies(game)
+	game._set_match_state(0)
+	game.wave = 2
+	game._finish_match(true)
+	var gold_before: int = game.gold
+	var wave_before: int = game.wave
+	var cell := Vector2i(7, 8)
+	_check(not game._place_tower_at_cell(cell), "tower placement must be disabled after match end")
+	_check(game.grid.is_walkable(cell), "rejected post-match placement must not occupy a cell")
+	_check(game.gold == gold_before, "rejected post-match placement must not spend gold")
+	game._start_wave()
+	_check(game.wave == wave_before, "wave start must be disabled after match end")
+	_check(int(game.get("match_state")) == 2, "match state must remain terminal after rejected actions")
 
 func test_camera_is_elevated_and_current(game: Node3D) -> void:
 	var camera := game.get_viewport().get_camera_3d()
