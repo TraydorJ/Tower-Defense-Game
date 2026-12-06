@@ -14,3 +14,5 @@ Pre-flight: Task 1 produces the BattlefieldGrid API consumed by Task 2 RouteFind
 ## Task progress
 
 Task 1: RED test authored in tests/battlefield_grid_smoke.gd. Awaiting CI execution after enabling the branch trigger and test step.
+
+Task 1: complete (commits 7b4269c..7b4269c, tests: GitHub Actions run 47598297586 / Godot 4.7.2 import + scene smoke + battlefield grid smoke + gameplay regression → PASS). RED evidence: run 47598254422 failed at the new grid smoke step because res://scripts/battlefield_grid.gd did not yet exist; expected missing-implementation failure. GREEN evidence: run 47598297586 printed BATTLEFIELD_GRID_SMOKE_TEST: PASS and GAMEPLAY_SMOKE_TEST: PASS. Implementation commit: 7b4269c9e7ab77d8066fe5d8cb8edd5afb88b3ae.
