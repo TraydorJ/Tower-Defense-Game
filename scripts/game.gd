@@ -2,6 +2,15 @@ extends Node3D
 
 const STARTING_GOLD := 260
 const STARTING_LIVES := 20
+const MAX_WAVES := 5
+enum MatchState { BUILD_PHASE, WAVE_ACTIVE, VICTORY, DEFEAT }
+const WAVE_CONFIG := [
+	{"grunts": 9, "runners": 0, "brutes": 0, "interval": 0.92, "reward": 53},
+	{"grunts": 8, "runners": 3, "brutes": 0, "interval": 0.88, "reward": 61},
+	{"grunts": 8, "runners": 3, "brutes": 2, "interval": 0.84, "reward": 69},
+	{"grunts": 8, "runners": 5, "brutes": 2, "interval": 0.80, "reward": 77},
+	{"grunts": 8, "runners": 6, "brutes": 3, "interval": 0.76, "reward": 85}
+]
 const TOWER_DATA := {
 	"Archer": {"cost": 80, "range": 4.6, "damage": 12.0, "rate": 0.72, "color": Color("#7ed957")},
 	"Cannon": {"cost": 125, "range": 3.7, "damage": 34.0, "rate": 1.45, "color": Color("#ff9f43")},
@@ -10,6 +19,7 @@ const TOWER_DATA := {
 var gold := STARTING_GOLD
 var lives := STARTING_LIVES
 var wave := 0
+var match_state: MatchState = MatchState.BUILD_PHASE
 var selected_type := "Archer"
 var selected_tower: Dictionary = {}
 var towers: Array[Dictionary] = []
@@ -54,7 +64,7 @@ func _ready() -> void:
 	_build_selection_ring()
 	_build_ui()
 	_update_hud()
-	_show_message("Choose a tower, then tap an empty build pad.")
+	_show_message("Choose a tower, then tap an open grid cell.")
 
 func _build_battlefield() -> void:
 	_configure_battlefield()
@@ -376,6 +386,8 @@ func _material(color: Color) -> StandardMaterial3D:
 	return material
 
 func _select_tower_type(tower_name: String) -> void:
+	if game_over:
+		return
 	_cancel_placement()
 	selected_type = tower_name
 	selected_tower = {}
@@ -419,6 +431,8 @@ func _handle_board_tap(position: Vector3) -> void:
 	_handle_cell_tap(grid.world_to_cell(position))
 
 func _handle_cell_tap(cell: Vector2i) -> void:
+	if game_over:
+		return
 	if not grid.contains(cell):
 		_cancel_placement()
 		_show_message("Choose a cell inside the battlefield.")
@@ -484,6 +498,8 @@ func _cancel_placement() -> void:
 	preview_reason = ""
 
 func _place_tower_at_cell(cell: Vector2i) -> bool:
+	if game_over:
+		return false
 	var data: Dictionary = TOWER_DATA[selected_type]
 	var cost: int = int(data["cost"])
 	if gold < cost:
@@ -596,7 +612,7 @@ func _place_tower_at_cell(cell: Vector2i) -> bool:
 	return true
 
 func _upgrade_selected() -> void:
-	if selected_tower.is_empty():
+	if game_over or selected_tower.is_empty():
 		return
 	var cost := 65 * int(selected_tower["level"])
 	if gold < cost:
@@ -610,7 +626,7 @@ func _upgrade_selected() -> void:
 	_update_hud()
 
 func _sell_selected() -> void:
-	if selected_tower.is_empty():
+	if game_over or selected_tower.is_empty():
 		return
 	var tower: Dictionary = selected_tower
 	gold += int(TOWER_DATA[tower["type"]]["cost"] * 0.65)
@@ -625,19 +641,19 @@ func _sell_selected() -> void:
 	_update_hud()
 
 func _start_wave() -> void:
-	if wave_active or game_over:
+	if match_state != MatchState.BUILD_PHASE or wave >= MAX_WAVES:
 		return
 	wave += 1
-	wave_active = true
-	spawn_remaining = 7 + wave * 2
+	_set_match_state(MatchState.WAVE_ACTIVE)
+	var config: Dictionary = WAVE_CONFIG[wave - 1]
+	spawn_remaining = int(config["grunts"]) + int(config["runners"]) + int(config["brutes"])
 	wave_spawned = 0
 	spawn_timer = 0.15
-	wave_button.disabled = true
 	_show_message("Wave %d incoming!" % wave)
 	_update_hud()
 
 func _update_wave_spawning(delta: float) -> void:
-	if not wave_active:
+	if match_state != MatchState.WAVE_ACTIVE:
 		return
 	if spawn_remaining > 0:
 		spawn_timer -= delta
@@ -645,20 +661,29 @@ func _update_wave_spawning(delta: float) -> void:
 			_spawn_enemy(wave_spawned)
 			wave_spawned += 1
 			spawn_remaining -= 1
-			spawn_timer = maxf(0.38, 0.92 - float(wave) * 0.018)
+			var config: Dictionary = WAVE_CONFIG[wave - 1]
+			spawn_timer = float(config["interval"])
 	elif enemies.is_empty():
-		wave_active = false
-		gold += 45 + wave * 8
-		wave_button.disabled = false
-		_show_message("Wave cleared! Supply bonus +%d gold." % (45 + wave * 8))
-		_update_hud()
+		var config: Dictionary = WAVE_CONFIG[wave - 1]
+		var reward: int = int(config["reward"])
+		gold += reward
+		if wave >= MAX_WAVES:
+			_finish_match(true)
+		else:
+			_set_match_state(MatchState.BUILD_PHASE)
+			_show_message("Wave cleared! Supply bonus +%d gold." % reward)
+			_update_hud()
 
 func _spawn_enemy(spawn_index: int = -1) -> void:
 	var kind := "grunt"
-	if wave >= 2 and spawn_index >= 0 and spawn_index % 4 == 2:
-		kind = "runner"
-	if wave >= 3 and spawn_index >= 0 and spawn_index % 5 == 4:
-		kind = "brute"
+	if wave > 0 and wave <= MAX_WAVES and spawn_index >= 0:
+		var config: Dictionary = WAVE_CONFIG[wave - 1]
+		var runner_start: int = int(config["grunts"])
+		var brute_start: int = runner_start + int(config["runners"])
+		if spawn_index >= runner_start and spawn_index < brute_start:
+			kind = "runner"
+		elif spawn_index >= brute_start:
+			kind = "brute"
 
 	var enemy := Node3D.new()
 	add_child(enemy)
@@ -928,6 +953,8 @@ func _remove_enemy(index: int, reward: bool) -> void:
 	enemies.remove_at(index)
 
 func _toggle_pause() -> void:
+	if game_over:
+		return
 	get_tree().paused = not get_tree().paused
 	pause_button.text = "▶" if get_tree().paused else "Ⅱ"
 	if get_tree().paused:
@@ -939,14 +966,28 @@ func _restart_game() -> void:
 	get_tree().paused = false
 	get_tree().reload_current_scene()
 
-func _end_game() -> void:
-	game_over = true
-	wave_active = false
-	wave_button.disabled = true
-	pause_button.disabled = true
-	restart_button.visible = true
-	_show_message("The bastion has fallen. Tap RESTART to try again.")
+func _set_match_state(next_state: int) -> void:
+	match_state = next_state
+	wave_active = match_state == MatchState.WAVE_ACTIVE
+	game_over = match_state == MatchState.VICTORY or match_state == MatchState.DEFEAT
+	if is_instance_valid(wave_button):
+		wave_button.disabled = match_state != MatchState.BUILD_PHASE or wave >= MAX_WAVES
+	if is_instance_valid(pause_button):
+		pause_button.disabled = game_over
+	if is_instance_valid(restart_button):
+		restart_button.visible = game_over
+
+func _finish_match(victory: bool) -> void:
+	_set_match_state(MatchState.VICTORY if victory else MatchState.DEFEAT)
+	spawn_remaining = 0
+	if victory:
+		_show_message("VICTORY! The Verdant Bastion is safe. Tap RESTART to play again.")
+	else:
+		_show_message("DEFEAT. The bastion has fallen. Tap RESTART to try again.")
 	_update_hud()
+
+func _end_game() -> void:
+	_finish_match(false)
 
 func _show_message(text: String) -> void:
 	if is_instance_valid(message_label):
@@ -955,14 +996,14 @@ func _show_message(text: String) -> void:
 func _update_hud() -> void:
 	if not is_instance_valid(hud_label):
 		return
-	hud_label.text = "✦ %d     ♥ %d     WAVE %d     ENEMIES %d" % [gold, lives, wave, enemies.size()]
+	hud_label.text = "✦ %d     ♥ %d     WAVE %d/%d     ENEMIES %d" % [gold, lives, wave, MAX_WAVES, enemies.size()]
 	_refresh_selection_ring()
 	if is_instance_valid(upgrade_button):
-		upgrade_button.disabled = selected_tower.is_empty()
+		upgrade_button.disabled = selected_tower.is_empty() or game_over
 	if is_instance_valid(sell_button):
-		sell_button.disabled = selected_tower.is_empty()
+		sell_button.disabled = selected_tower.is_empty() or game_over
 	if is_instance_valid(wave_button):
-		wave_button.disabled = wave_active or game_over
+		wave_button.disabled = match_state != MatchState.BUILD_PHASE or wave >= MAX_WAVES
 	for tower_name in tower_buttons:
 		var data: Dictionary = TOWER_DATA[tower_name]
 		tower_buttons[tower_name].disabled = gold < int(data["cost"]) or game_over
