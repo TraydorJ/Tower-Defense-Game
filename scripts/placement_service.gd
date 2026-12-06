@@ -26,13 +26,15 @@ func can_place(
 	# Temporarily test the candidate as blocked, then restore the walkable state.
 	# The candidate is known to be walkable above, so this always restores its prior state.
 	grid.set_blocked(cell, true)
+	var every_entry_has_route := true
 	for entry in entries:
 		var path: Array[Vector2i] = _route_finder.find_path(grid, entry, exits)
 		routes.append(path)
 		if path.is_empty():
-			grid.set_blocked(cell, false)
-			return _result(false, "blocks_route", routes)
+			every_entry_has_route = false
 	grid.set_blocked(cell, false)
+	if not every_entry_has_route:
+		return _result(false, "blocks_route", routes)
 	return _result(true, "ok", routes)
 
 func apply_placement(grid: BattlefieldGrid, cell: Vector2i) -> bool:
