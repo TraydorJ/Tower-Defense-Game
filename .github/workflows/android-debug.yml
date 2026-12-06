@@ -10,6 +10,7 @@ on:
       - "scripts/**"
       - "assets/**"
       - "addons/**"
+      - ".github/workflows/android-debug.yml"
   workflow_dispatch:
 
 permissions:
