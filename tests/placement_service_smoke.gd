@@ -21,6 +21,7 @@ func _run() -> void:
 	test_entry_or_exit_cells_cannot_be_blocked()
 	test_occupied_or_out_of_bounds_cell_is_rejected()
 	test_insufficient_gold_is_rejected()
+	test_reserved_cells_are_not_buildable()
 	test_placement_that_blocks_all_routes_is_rejected()
 	test_rejected_placement_does_not_mutate_grid()
 	test_validation_returns_one_route_per_entry_when_one_is_blocked()
@@ -107,6 +108,20 @@ func test_validation_returns_one_route_per_entry_when_one_is_blocked() -> void:
 	if result["routes"].size() == 2:
 		var second_route: Array = result["routes"][1]
 		_check(second_route.front() == Vector2i(2, 0), "route results must retain entry order after a prior entry fails")
+
+
+func test_reserved_cells_are_not_buildable() -> void:
+	var grid := _make_grid(Vector2i(5, 5))
+	var reserved := Vector2i(2, 2)
+	grid.set_buildable(reserved, false)
+	var service: Object = placement_script.new()
+	var entries: Array[Vector2i] = [Vector2i(0, 2)]
+	var exits: Array[Vector2i] = [Vector2i(4, 2)]
+	var result: Dictionary = service.can_place(grid, reserved, entries, exits, 100, 50)
+	_check(grid.is_walkable(reserved), "reserved cells must remain walkable for routing")
+	_check(not bool(result["valid"]), "reserved cells must reject placement")
+	_check(result["reason"] == "not_buildable", "reserved-cell rejection must have a clear reason")
+	_check(not service.apply_placement(grid, reserved), "reserved cells must not accept committed placement")
 
 
 func _make_grid(size: Vector2i) -> Object:
