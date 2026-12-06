@@ -23,6 +23,10 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Validate GitHub Actions workflow YAML
+        run: |
+          ruby -e 'require "yaml"; ARGV.each { |path| YAML.load_file(path); puts "YAML OK: #{path}" }' .github/workflows/godot-ci.yml .github/workflows/android-debug.yml
+
       - name: Download official Godot 4.7.2
         run: |
           curl --fail --location --retry 3 \
