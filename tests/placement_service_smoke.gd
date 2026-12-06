@@ -90,7 +90,7 @@ func test_rejected_placement_does_not_mutate_grid() -> void:
 	var entries: Array[Vector2i] = [Vector2i(0, 0)]
 	var exits: Array[Vector2i] = [Vector2i(2, 0)]
 	var candidate := Vector2i(1, 0)
-	var before := grid.is_walkable(candidate)
+	var before: bool = grid.is_walkable(candidate)
 	var result: Dictionary = service.can_place(grid, candidate, entries, exits, 100, 50)
 	_check(not bool(result["valid"]), "the only corridor cell must not be accepted")
 	_check(grid.is_walkable(candidate) == before, "rejected validation must leave grid occupancy unchanged")
