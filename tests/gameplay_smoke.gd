@@ -61,9 +61,73 @@ func _run() -> void:
 	_check(float(game.enemies.back()["speed"]) < runner_speed, "Brutes should move slower than runners")
 	_check(float(game.enemies.back()["max_health"]) > float(game.enemies[-2]["max_health"]), "Brutes should have substantially more health")
 
+	game.gold = 1000
+	test_spawned_enemy_uses_computed_route(game)
+	test_enemy_repaths_after_accepted_placement(game)
+	test_enemy_is_not_trapped_by_placement_near_its_cell(game)
+	test_existing_combat_damage_still_works_after_route_migration(game)
+
 	game.queue_free()
 	print("GAMEPLAY_SMOKE_TEST: PASS")
 	quit(0)
+
+
+func test_spawned_enemy_uses_computed_route(game: Node3D) -> void:
+	_clear_enemies(game)
+	game._spawn_enemy(0)
+	var enemy: Dictionary = game.enemies.back()
+	var path: Array = enemy["path"]
+	_check(not path.is_empty(), "spawned enemy must receive a computed route")
+	_check(path.front() == game.entry_cells[0], "enemy route must begin at its configured entry")
+	_check(game.exit_cells.has(path.back()), "enemy route must end at a configured exit")
+	_check(int(enemy["route_version"]) == game.route_version, "enemy must record the current route version")
+
+func test_enemy_repaths_after_accepted_placement(game: Node3D) -> void:
+	_clear_enemies(game)
+	game._spawn_enemy(0)
+	var enemy: Dictionary = game.enemies.back()
+	var old_path: Array = enemy["path"].duplicate()
+	var placement_cell: Vector2i = old_path[old_path.size() / 2]
+	var old_version: int = int(enemy["route_version"])
+	_check(game.grid.is_buildable(placement_cell), "an active route cell must be eligible for route-shaping placement")
+	_check(game._place_tower_at_cell(placement_cell), "a placement preserving all entry routes must be accepted")
+	_check(not game.grid.is_walkable(placement_cell), "accepted tower placement must occupy its grid cell")
+	_check(not enemy["path"].has(placement_cell), "enemy must be rerouted around the newly occupied cell")
+	_check(int(enemy["route_version"]) > old_version, "accepted placement must advance the route version")
+
+func test_enemy_is_not_trapped_by_placement_near_its_cell(game: Node3D) -> void:
+	_clear_enemies(game)
+	game._spawn_enemy(0)
+	game._update_enemies(0.25)
+	var enemy: Dictionary = game.enemies.back()
+	var current_cell: Vector2i = enemy["current_cell"]
+	var next_cell: Vector2i = enemy["path"][1]
+	_check(game._place_tower_at_cell(next_cell), "blocking the next cell must be accepted when an alternate route exists")
+	_check(not enemy["path"].is_empty(), "enemy must retain a route after a nearby placement")
+	_check(enemy["path"].front() == current_cell, "repath must begin at the enemy's current cell")
+	_check(enemy["path"].size() < 2 or enemy["path"][1] != next_cell, "enemy must not be directed into the newly occupied next cell")
+
+func test_existing_combat_damage_still_works_after_route_migration(game: Node3D) -> void:
+	_clear_enemies(game)
+	game._place_tower(0)
+	game._spawn_enemy(0)
+	var enemy: Dictionary = game.enemies.back()
+	var health_before: float = float(enemy["health"])
+	game.towers.back()["cooldown"] = 0.0
+	game._update_towers(0.01)
+	_check(not game.projectiles.is_empty(), "tower must still fire at enemies following computed routes")
+	game._update_projectiles(1.0)
+	_check(float(enemy["health"]) < health_before, "computed-route enemies must still receive combat damage")
+
+func _clear_enemies(game: Node3D) -> void:
+	for enemy in game.enemies:
+		if is_instance_valid(enemy["node"]):
+			enemy["node"].queue_free()
+	game.enemies.clear()
+	for projectile in game.projectiles:
+		if is_instance_valid(projectile["node"]):
+			projectile["node"].queue_free()
+	game.projectiles.clear()
 
 func _check(condition: bool, message: String) -> void:
 	if not condition:
