@@ -20,6 +20,7 @@ func _run() -> void:
 	test_world_cell_conversion_round_trips_cell_centers(grid)
 	test_out_of_bounds_cells_are_rejected(grid)
 	test_blocked_cells_are_not_walkable(grid)
+	test_buildable_state_is_separate_from_walkability(grid)
 
 	if failures == 0:
 		print("BATTLEFIELD_GRID_SMOKE_TEST: PASS")
@@ -54,6 +55,15 @@ func test_blocked_cells_are_not_walkable(grid: Object) -> void:
 	_check(not grid.is_walkable(cell), "blocked cells must not be walkable")
 	grid.set_blocked(cell, false)
 	_check(grid.is_walkable(cell), "unblocking a cell must restore walkability")
+
+
+func test_buildable_state_is_separate_from_walkability(grid: Object) -> void:
+	var cell := Vector2i(8, 8)
+	grid.set_buildable(cell, false)
+	_check(grid.is_walkable(cell), "reserved route cells must remain traversable")
+	_check(not grid.is_buildable(cell), "reserved route cells must reject tower placement")
+	grid.set_buildable(cell, true)
+	_check(grid.is_buildable(cell), "a cell can be made buildable again")
 
 func _check(condition: bool, message: String) -> void:
 	if not condition:
