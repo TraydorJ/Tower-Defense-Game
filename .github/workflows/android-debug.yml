@@ -2,7 +2,14 @@ name: Android Debug Build
 
 on:
   push:
-    branches: [godot-3d-foundation]
+    branches: [godot-3d-foundation, verdant-bastion-overhaul]
+    paths:
+      - "project.godot"
+      - "export_presets.cfg"
+      - "scenes/**"
+      - "scripts/**"
+      - "assets/**"
+      - "addons/**"
   workflow_dispatch:
 
 permissions:
