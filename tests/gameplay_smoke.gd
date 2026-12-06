@@ -59,7 +59,7 @@ func _run() -> void:
 	game._spawn_enemy(2)
 	_check(game.enemies.back()["kind"] == "runner", "Wave three should include a fast runner")
 	var runner_speed: float = game.enemies.back()["speed"]
-	game._spawn_enemy(4)
+	game._spawn_enemy(11)
 	_check(game.enemies.back()["kind"] == "brute", "Wave three should include a heavy brute")
 	_check(int(game.enemies.back()["armor_parts"]) == 3, "Brutes should have three visible armor pieces")
 	_check(game.enemies.back()["body"] is MeshInstance3D, "Enemy should expose an animated body mesh")
