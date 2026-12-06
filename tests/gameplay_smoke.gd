@@ -308,6 +308,7 @@ func test_preview_states_cover_valid_invalid_occupied_and_unaffordable(game: Nod
 	game.gold = 1000
 	game._select_tower_type("Archer")
 	var grid: Object = game.get("grid")
+	var entries: Array = game.get("entry_cells")
 	var valid_cell := Vector2i(8, 8)
 	var gold_before: int = game.gold
 	game._show_placement_preview(valid_cell)
@@ -315,7 +316,7 @@ func test_preview_states_cover_valid_invalid_occupied_and_unaffordable(game: Nod
 	_check(grid.is_walkable(valid_cell), "previewing a valid cell must not occupy it")
 	_check(game.gold == gold_before, "previewing a valid cell must not spend gold")
 
-	game._show_placement_preview(game.entry_cells[0])
+	game._show_placement_preview(entries[0])
 	_check(game.get("preview_state") == "invalid", "reserved objective cells must show an invalid preview")
 
 	var occupied_cell := Vector2i(6, 8)
